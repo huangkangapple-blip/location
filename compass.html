@@ -86,6 +86,15 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
   text-shadow:var(--stroke);
   font-weight:600;
 }
+.dbg{
+  font-size:calc(clamp(9px, 2vmin, 14px) * var(--scale));
+  color:rgba(255,255,255,.55);
+  font-family:ui-monospace,Menlo,monospace;
+  text-shadow:var(--stroke);
+  display:none;
+}
+body.dbg-on .dbg{ display:block; }
+
 .err{
   position:absolute;
   left:50%; bottom:calc(2vmin + env(safe-area-inset-bottom));
@@ -132,6 +141,7 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
 
     <div class="readout" id="readout">等待传感器</div>
     <div class="src" id="src"></div>
+    <div class="dbg" id="dbg"></div>
   </div>
   <div class="err" id="err"></div>
 </div>
@@ -157,7 +167,9 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
     plate:  p('bg', '1') !== '0',
     theme:  p('theme', 'transparent'),
     smooth: parseFloat(p('smooth', '0.22')) || 0.22,
-    demo:   p('demo', '0') === '1'
+    demo:   p('demo', '0') === '1',
+    dir:    p('dir', ''),
+    dbg:    p('debug', '0') === '1'
   };
 
   var NS = 'http://www.w3.org/2000/svg';
@@ -172,10 +184,11 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
     mark:  document.getElementById('mark'),
     readout: document.getElementById('readout'),
     src:   document.getElementById('src'),
+    dbg:   document.getElementById('dbg'),
     err:   document.getElementById('err')
   };
 
-  var S = { h:null, target:null, geoHeading:null, lastGeoAt:0, oriAt:0, noSensor:false, watching:false };
+  var S = { h:null, target:null, geoHeading:null, lastGeoAt:0, oriAt:0, noSensor:false, watching:false, prev:null, moved:0, fixes:0, oriEvents:0, geoFrom:'' };
 
   /* SECTION: layout */
   function applyLayout(){
@@ -186,6 +199,7 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
     document.documentElement.style.setProperty('--size', cfg.size + 'vmin');
     document.documentElement.style.setProperty('--scale', String(Math.min(2.4, Math.max(.5, cfg.scale))));
     el.mark.style.display = cfg.mode === 'dial' ? '' : 'none';
+    if (cfg.dbg) document.body.classList.add('dbg-on');
   }
 
   /* SECTION: build dial */
@@ -281,6 +295,7 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
   /* SECTION: orientation */
   function onOri(e){
     if (!e) return;
+    S.oriEvents++;
     var h = null, src = '';
     if (typeof e.webkitCompassHeading === 'number' && isFinite(e.webkitCompassHeading)){
       h = e.webkitCompassHeading;
@@ -324,23 +339,70 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
     }
   }
 
-  /* SECTION: GPS heading fallback（静止时没有航向，属正常） */
+  /* SECTION: 方向兜底：系统航向 → 轨迹方位 → 手动指定 */
+  function bearing(a, b){
+    var r = Math.PI / 180;
+    var y = Math.sin((b.lng - a.lng) * r) * Math.cos(b.lat * r);
+    var x = Math.cos(a.lat * r) * Math.sin(b.lat * r) -
+            Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lng - a.lng) * r);
+    return (Math.atan2(y, x) / r + 360) % 360;
+  }
+  function dist2(a, b){
+    var R = 6371000, r = Math.PI / 180;
+    var dLa = (b.lat - a.lat) * r, dLo = (b.lng - a.lng) * r;
+    var h = Math.sin(dLa/2) * Math.sin(dLa/2) +
+            Math.cos(a.lat*r) * Math.cos(b.lat*r) * Math.sin(dLo/2) * Math.sin(dLo/2);
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function paintDebug(){
+    if (!cfg.dbg) return;
+    el.dbg.textContent = '传感器 ' + S.oriEvents + ' · 定位 ' + S.fixes +
+      ' · 位移 ' + Math.round(S.moved) + 'm · 来源 ' + (S.geoFrom || '无');
+  }
+
   function startGeo(){
     if (!navigator.geolocation || S.watching) return;
     S.watching = true;
     navigator.geolocation.watchPosition(function(pos){
-      var hd = pos.coords.heading;
-      if (hd !== null && isFinite(hd)){
+      var c = pos.coords;
+      var now = Date.now();
+      var cur = { lat: c.latitude, lng: c.longitude, acc: c.accuracy, at: now };
+      S.fixes++;
+
+      var sensorFresh = (now - S.oriAt) < 3000;
+      if (!sensorFresh) S.noSensor = true;
+
+      /* 1) 系统航向：iOS 只在移动时给，很多 WebView 直接回 null */
+      var hd = c.heading;
+      if (hd !== null && hd !== undefined && isFinite(hd) && hd >= 0){
         S.geoHeading = hd;
-        S.lastGeoAt = Date.now();
-        if (Date.now() - S.oriAt > 3000){
-          S.noSensor = true;
-          feed(hd, 'GPS 航向 · 移动时更新');
+        S.geoFrom = 'GPS 航向';
+        S.lastGeoAt = now;
+      } else if (S.prev){
+        /* 2) 自己算：相邻两次定位的位移方向 */
+        var d = dist2(S.prev, cur);
+        var dt = (now - S.prev.at) / 1000;
+        var need = Math.max(3, (c.accuracy || 30) * 0.5);
+        if (d >= need && dt >= 1 && dt <= 120){
+          S.geoHeading = bearing(S.prev, cur);
+          S.geoFrom = '轨迹方位';
+          S.moved += d;
+          S.lastGeoAt = now;
         }
-      } else if (S.noSensor && S.h !== null){
-        el.src.textContent = 'GPS 航向 · 静止时保持上次方向';
       }
-    }, function(){}, { enableHighAccuracy:true, maximumAge:1000, timeout:20000 });
+      S.prev = cur;
+
+      if (cfg.dir !== ''){
+        feed(parseFloat(cfg.dir), '手动指定方向');
+      } else if (!sensorFresh && S.geoHeading !== null && (now - S.lastGeoAt) < 20000){
+        feed(S.geoHeading, S.geoFrom + ' · 移动时更新');
+      } else if (S.h !== null && !sensorFresh){
+        el.src.textContent = '静止 · 保持上次方向（走 10 米以上会更新）';
+      }
+      paintDebug();
+    }, function(err){
+      if (cfg.dbg) el.dbg.textContent = '定位失败：' + ((err && err.message) || (err && err.code));
+    }, { enableHighAccuracy:true, maximumAge:2000, timeout:20000 });
   }
 
   /* SECTION: demo */
@@ -370,7 +432,7 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
     });
     setTimeout(function(){
       if (S.noSensor){
-        showErr('当前内置浏览器不提供方向传感器，已改用 GPS 航向：走动时探照灯会跟着转，站着不动保持上个方向。要看完整罗盘请用 Safari 打开。');
+        showErr('这个浏览器不给方向传感器，已改用轨迹方位：走 10 米以上探照灯就会转向，站着不动保持上次方向。');
         return;
       }
       if (S.h === null && S.geoHeading === null){
