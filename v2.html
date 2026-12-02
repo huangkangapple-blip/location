@@ -171,8 +171,9 @@ body.solid-light{ background:#f4f6f9; }
   var cfg = {
     key:      p('key', ''),
     scale:    parseFloat(p('scale', '1')) || 1,
-    theme:    p('theme', 'dark'),
-    plate:    p('bg', '1') !== '0',
+    theme:    p('theme', 'transparent'),
+    plate:    p('bg', '0') === '1',
+    chroma:   p('chroma', ''),
     pos:      p('pos', 'bl'),
     y:        p('y', ''),
     spot:     p('spot', '1') !== '0',
@@ -198,10 +199,18 @@ body.solid-light{ background:#f4f6f9; }
 
   /* SECTION: layout */
   function applyLayout(){
-    var t = cfg.theme === 'light' ? 'light' : 'dark';
-    document.body.className = 'theme-' + t;
-    if (cfg.theme === 'dark') document.body.classList.add('solid-dark');
-    if (cfg.theme === 'light') document.body.classList.add('solid-light');
+    var t = cfg.theme;
+    var cls = 'theme-' + (t === 'light' ? 'light' : 'dark');
+    if (t === 'dark') cls += ' solid-dark';
+    if (t === 'light') cls += ' solid-light';
+
+    /* 底色：默认完全透明；theme=dark/light 才铺纯色；chroma 给抠像用 */
+    if (cfg.chroma === 'green') document.body.style.background = '#00b140';
+    else if (cfg.chroma === 'blue') document.body.style.background = '#0000ff';
+    else if (t === 'dark' || t === 'light') document.body.style.background = '';
+    else document.body.style.background = 'transparent';
+
+    document.body.className = cls;
 
     var ok = ['bl','bc','br','tl','tc','tr'].indexOf(cfg.pos) > -1 ? cfg.pos : 'bl';
     el.stage.className = 'stage pos-' + ok + (cfg.plate ? ' plate' : '');
@@ -439,9 +448,15 @@ body.solid-light{ background:#f4f6f9; }
     chain.then(function(geo){
       S.geoAt = Date.now();
       render(geo);
-      showErr('');
-      if (!cfg.key) showErr('未填高德 Key，当前为 OpenStreetMap 兜底，地址较粗');
-      else if (geo.src === 'OSM') showErr('高德解析失败，本条为 OpenStreetMap 兜底');
+      if (cfg.key && cfg.key.length !== 32){
+        showErr('Key 只有 ' + cfg.key.length + ' 位，高德 Key 应为 32 位，请检查是否复制完整');
+      } else if (!cfg.key){
+        showErr('未填高德 Key，当前为 OpenStreetMap 兜底，地址较粗');
+      } else if (geo.src === 'OSM'){
+        showErr('高德解析失败，本条为 OpenStreetMap 兜底');
+      } else {
+        showErr('');
+      }
     }).catch(function(){
       if (!S.hasAddr) el.addr.textContent = '已定位（地址解析失败）';
     }).then(function(){ S.pending = false; });
@@ -505,6 +520,7 @@ body.solid-light{ background:#f4f6f9; }
 
   /* SECTION: boot */
   applyLayout();
+  if (cfg.key && cfg.key.length !== 32) showErr('Key 只有 ' + cfg.key.length + ' 位，高德 Key 应为 32 位，请检查是否复制完整');
   el.stage.addEventListener('click', function(){ poll(); keepAwake(); });
   start();
   keepAwake();
