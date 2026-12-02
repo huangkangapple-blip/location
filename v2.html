@@ -37,6 +37,20 @@ body{
 body.solid-dark{ background:#0b0f14; }
 body.solid-light{ background:#f4f6f9; }
 
+/* SECTION: presets */
+:root{ --hi:#ffd400; --dim:rgba(255,255,255,.82); }
+body.st-yellow{ --fg:#ffd400; --fg-2:#ffe45c; --fg-3:rgba(255,228,92,.86); --hi:#fff; --dim:rgba(255,212,0,.86); }
+body.st-neon{ --fg:#8ffcff; --fg-2:#c9fffb; --fg-3:rgba(143,252,255,.8); --hi:#ff6fd8; --dim:rgba(143,252,255,.82); }
+body.st-bare{ --hi:#fff; --dim:rgba(255,255,255,.74); }
+body.st-card{ --hi:#ffd400; --dim:rgba(255,255,255,.78); }
+body.st-outdoor{ --hi:#ffd400; --dim:rgba(255,255,255,.82); }
+.seg-dim{ color:var(--dim); }
+.seg-hi{ color:var(--hi); }
+body.st-card .block{ border-left:1.1vmin solid var(--hi); padding-left:2.8vmin; }
+body.st-card.plateless .block{ border-left:1.1vmin solid var(--hi); padding-left:2.8vmin; }
+body.st-neon .addr{ text-shadow:0 0 .7vmin rgba(143,252,255,.95), 0 0 2.2vmin rgba(143,252,255,.55), var(--stroke); }
+body.st-yellow .addr{ text-shadow:0 0 .8vmin rgba(255,170,0,.35), var(--stroke); }
+
 /* SECTION: stage */
 .stage{
   position:fixed;
@@ -172,7 +186,9 @@ body.solid-light{ background:#f4f6f9; }
     key:      p('key', ''),
     scale:    parseFloat(p('scale', '1')) || 1,
     theme:    p('theme', 'transparent'),
-    plate:    p('bg', '0') === '1',
+    style:    p('style', 'outdoor'),
+    hl:       p('hl', '1') !== '0',
+    plate:    p('bg', (p('style', 'outdoor') === 'bare' || p('style', 'outdoor') === 'neon') ? '0' : '1') === '1',
     chroma:   p('chroma', ''),
     pos:      p('pos', 'bl'),
     y:        p('y', ''),
@@ -210,7 +226,8 @@ body.solid-light{ background:#f4f6f9; }
     else if (t === 'dark' || t === 'light') document.body.style.background = '';
     else document.body.style.background = 'transparent';
 
-    document.body.className = cls;
+    var st = ['outdoor','yellow','card','neon','bare'].indexOf(cfg.style) > -1 ? cfg.style : 'outdoor';
+    document.body.className = cls + ' st-' + st;
 
     var ok = ['bl','bc','br','tl','tc','tr'].indexOf(cfg.pos) > -1 ? cfg.pos : 'bl';
     el.stage.className = 'stage pos-' + ok + (cfg.plate ? ' plate' : '');
@@ -328,6 +345,12 @@ body.solid-light{ background:#f4f6f9; }
         [str(ac.province), str(ac.city), str(ac.district), str(ac.township)].filter(Boolean).join('');
       big = big.replace(/\s*[,，]\s*$/, '');
 
+      var cut = 0;
+      [str(ac.province), str(ac.city), str(ac.district), str(ac.township)].forEach(function(x){
+        if (x && big.indexOf(x, cut) === cut) cut += x.length;
+      });
+      var hi = (cut > 0 && cut < big.length) ? big.slice(cut) : '';
+
       /* 落点判定：由内到外，优先级 building > neighborhood > 距离极近的 POI > 最近 POI > 路口 */
       var spot = '';
       var bld = str(ac.building && ac.building.name);
@@ -370,7 +393,7 @@ body.solid-light{ background:#f4f6f9; }
         names = names.slice(0, cfg.near);
       }
 
-      return { big: big, spot: spot, names: names, src: '高德' };
+      return { big: big, hi: hi, spot: spot, names: names, src: '高德' };
     });
   }
 
@@ -390,7 +413,7 @@ body.solid-light{ background:#f4f6f9; }
         var big = (d.display_name || [a.state, a.city || a.county, a.district, a.road].filter(Boolean).join('')).replace(/\s*[,，]\s*$/, '');
         var spot = [a.town || a.township, a.village || a.hamlet || a.neighbourhood || a.suburb].filter(Boolean).join(' ');
         if (inBig(big, spot)) spot = '';
-        return { big: big || '此处无地址数据', spot: spot, names: [], src: 'OSM' };
+        return { big: big || '此处无地址数据', hi: '', spot: spot, names: [], src: 'OSM' };
       });
   }
 
@@ -403,8 +426,27 @@ body.solid-light{ background:#f4f6f9; }
     el.coord.textContent = parts.join('  |  ');
   }
 
+  /* 大字：行政区划淡一档，最具体的村/路/号用强调色 */
+  function paintBig(geo){
+    var big = geo.big || '此处无地址数据';
+    var i = cfg.hl && geo.hi ? big.indexOf(geo.hi) : -1;
+    el.addr.textContent = '';
+    if (i > 0){
+      var d = document.createElement('span');
+      d.className = 'seg-dim';
+      d.textContent = big.slice(0, i);
+      var h = document.createElement('span');
+      h.className = 'seg-hi';
+      h.textContent = big.slice(i);
+      el.addr.appendChild(d);
+      el.addr.appendChild(h);
+    } else {
+      el.addr.textContent = big;
+    }
+  }
+
   function render(geo){
-    el.addr.textContent = geo.big || '此处无地址数据';
+    paintBig(geo);
     el.spot.textContent = cfg.spot ? (geo.spot || '') : '';
     el.spot.style.display = (cfg.spot && geo.spot) ? '' : 'none';
     if (cfg.near){
