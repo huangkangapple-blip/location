@@ -175,7 +175,7 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
     err:   document.getElementById('err')
   };
 
-  var S = { h:null, target:null, geoHeading:null, lastGeoAt:0, watching:false };
+  var S = { h:null, target:null, geoHeading:null, lastGeoAt:0, oriAt:0, noSensor:false, watching:false };
 
   /* SECTION: layout */
   function applyLayout(){
@@ -289,12 +289,8 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
       h = 360 - e.alpha;
       src = '磁力计 · 磁北';
     }
-    if (h === null){
-      if (S.geoHeading !== null && Date.now() - S.lastGeoAt < 8000){
-        feed(S.geoHeading, 'GPS 航向');
-      }
-      return;
-    }
+    if (h === null) return;
+    S.oriAt = Date.now();
     if (src === '磁力计 · 磁北' && S.geoHeading !== null && Date.now() - S.lastGeoAt < 8000){
       src = '磁力计 · 磁北（未校正真北）';
     }
@@ -337,6 +333,12 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
       if (hd !== null && isFinite(hd)){
         S.geoHeading = hd;
         S.lastGeoAt = Date.now();
+        if (Date.now() - S.oriAt > 3000){
+          S.noSensor = true;
+          feed(hd, 'GPS 航向 · 移动时更新');
+        }
+      } else if (S.noSensor && S.h !== null){
+        el.src.textContent = 'GPS 航向 · 静止时保持上次方向';
       }
     }, function(){}, { enableHighAccuracy:true, maximumAge:1000, timeout:20000 });
   }
@@ -367,6 +369,10 @@ svg{ width:100%; height:100%; display:block; overflow:visible; }
       startGeo();
     });
     setTimeout(function(){
+      if (S.noSensor){
+        showErr('当前内置浏览器不提供方向传感器，已改用 GPS 航向：走动时探照灯会跟着转，站着不动保持上个方向。要看完整罗盘请用 Safari 打开。');
+        return;
+      }
       if (S.h === null && S.geoHeading === null){
         showErr('还没收到方向数据。多数情况是权限没给：轻点屏幕授权；若 Moblin 内一直不弹权限框，先用 iPhone Safari 打开同一链接授权一次再回来。');
       }
