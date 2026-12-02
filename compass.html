@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<title>方位罗盘叠加</title>
+<style>
+/* SECTION: tokens */
+:root{
+  --scale:1;
+  --y:6;
+  --size:34vmin;
+  --hi:#ffd400;
+  --fg:#fff;
+  --dim:rgba(255,255,255,.72);
+  --rim:rgba(255,255,255,.5);
+  --plate:rgba(0,0,0,.5);
+  --stroke:0 0 1px #000,0 1px 2px rgba(0,0,0,.95),1px 0 2px rgba(0,0,0,.9),-1px 0 2px rgba(0,0,0,.9),0 -1px 2px rgba(0,0,0,.9),0 2px 6px rgba(0,0,0,.85);
+}
+*{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html,body{ width:100%; height:100%; margin:0; }
+body{
+  background:transparent;
+  color:var(--fg);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",Arial,sans-serif;
+  -webkit-font-smoothing:antialiased;
+  overflow:hidden;
+  user-select:none;
+  -webkit-user-select:none;
+}
+body.theme-light{ --fg:#0d1117; --dim:rgba(13,17,23,.7); --rim:rgba(13,17,23,.55); --plate:rgba(255,255,255,.6); }
+body.solid-dark{ background:#0b0f14; }
+
+/* SECTION: stage */
+.stage{
+  position:fixed;
+  inset:0;
+  display:flex;
+  flex-direction:column;
+  gap:1.6vmin;
+  padding:calc(var(--pad,4vmin) + env(safe-area-inset-top)) 4vmin calc(var(--pad,4vmin) + env(safe-area-inset-bottom));
+}
+.stage.pos-bl{ align-items:flex-start; justify-content:flex-end; }
+.stage.pos-bc{ align-items:center; justify-content:flex-end; }
+.stage.pos-br{ align-items:flex-end; justify-content:flex-end; }
+.stage.pos-tl{ align-items:flex-start; justify-content:flex-start; }
+.stage.pos-tc{ align-items:center; justify-content:flex-start; }
+.stage.pos-tr{ align-items:flex-end; justify-content:flex-start; }
+.stage.plate .wrap{
+  padding:2.4vmin 2.8vmin;
+  border-radius:2.4vmin;
+  background:var(--plate);
+  backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px);
+}
+
+/* SECTION: dial */
+.wrap{ display:flex; flex-direction:column; align-items:inherit; gap:1.2vmin; min-width:0; }
+.dialbox{ width:var(--size); height:var(--size); flex:0 0 auto; }
+svg{ width:100%; height:100%; display:block; overflow:visible; }
+.rim{ fill:none; stroke:var(--rim); stroke-width:1.2; }
+.tick{ stroke:var(--rim); stroke-width:1; }
+.tick.major{ stroke:var(--fg); stroke-width:2; }
+.card{ fill:var(--fg); font-size:15px; font-weight:800; text-anchor:middle; dominant-baseline:middle; }
+.card.sub{ fill:var(--dim); font-size:11px; font-weight:600; }
+.cone{ fill:url(#conegrad); }
+.needle{ stroke:var(--hi); stroke-width:2.4; stroke-linecap:round; }
+.hub{ fill:var(--hi); }
+.mark{ fill:var(--hi); }
+
+/* SECTION: readout */
+.readout{
+  font-size:calc(clamp(20px, 6vmin, 62px) * var(--scale));
+  line-height:1.15;
+  font-weight:800;
+  color:var(--fg);
+  text-shadow:var(--stroke);
+  white-space:nowrap;
+}
+.readout .deg{ color:var(--hi); margin-left:.25em; font-variant-numeric:tabular-nums; }
+.src{
+  font-size:calc(clamp(10px, 2.3vmin, 18px) * var(--scale));
+  color:var(--dim);
+  text-shadow:var(--stroke);
+  font-weight:600;
+}
+.err{
+  position:absolute;
+  left:50%; bottom:calc(2vmin + env(safe-area-inset-bottom));
+  transform:translateX(-50%);
+  max-width:92%;
+  font-size:calc(clamp(12px, 2.8vmin, 18px) * var(--scale));
+  color:#ff7b7b;
+  text-align:center;
+  text-shadow:var(--stroke);
+  display:none;
+  line-height:1.5;
+}
+.err.show{ display:block; }
+</style>
+</head>
+<body>
+
+<!-- SECTION: stage -->
+<div class="stage pos-bl" id="stage">
+  <div class="wrap" id="wrap">
+
+    <div class="dialbox">
+      <svg viewBox="0 0 200 200" id="svg" aria-hidden="true">
+        <defs>
+          <radialGradient id="conegrad" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#ffd400" stop-opacity="0.72"/>
+            <stop offset="55%" stop-color="#ffd400" stop-opacity="0.30"/>
+            <stop offset="100%" stop-color="#ffd400" stop-opacity="0.03"/>
+          </radialGradient>
+        </defs>
+        <circle class="rim" cx="100" cy="100" r="94"/>
+        <g id="dialG">
+          <g id="ticks"></g>
+          <g id="cards"></g>
+        </g>
+        <g id="coneG">
+          <path class="cone" id="cone" d=""/>
+          <line class="needle" id="needle" x1="100" y1="100" x2="100" y2="10"/>
+        </g>
+        <circle class="hub" cx="100" cy="100" r="4"/>
+        <path class="mark" id="mark" d="M100 4 L105 14 L95 14 Z"/>
+      </svg>
+    </div>
+
+    <div class="readout" id="readout">等待传感器</div>
+    <div class="src" id="src"></div>
+  </div>
+  <div class="err" id="err"></div>
+</div>
+
+<script>
+/* SECTION: config */
+(function(){
+  'use strict';
+
+  var P = new URLSearchParams(location.search);
+  function p(n, d){ var v = P.get(n); return (v === null || v === '') ? d : v; }
+  function iv(n, d, lo, hi){ var x = parseInt(p(n, d), 10); return Math.min(hi, Math.max(lo, isFinite(x) ? x : d)); }
+
+  var cfg = {
+    scale:  parseFloat(p('scale', '1')) || 1,
+    size:   iv('size', 34, 12, 90),
+    pos:    p('pos', 'bl'),
+    y:      parseFloat(p('y', '6')) || 0,
+    mode:   p('mode', 'fix'),
+    cone:   iv('cone', 55, 10, 140),
+    ring:   p('ring', '1') !== '0',
+    deg:    p('deg', '1') !== '0',
+    plate:  p('bg', '1') !== '0',
+    theme:  p('theme', 'transparent'),
+    smooth: parseFloat(p('smooth', '0.22')) || 0.22,
+    demo:   p('demo', '0') === '1'
+  };
+
+  var NS = 'http://www.w3.org/2000/svg';
+  var el = {
+    stage: document.getElementById('stage'),
+    dialG: document.getElementById('dialG'),
+    coneG: document.getElementById('coneG'),
+    cone:  document.getElementById('cone'),
+    needle:document.getElementById('needle'),
+    ticks: document.getElementById('ticks'),
+    cards: document.getElementById('cards'),
+    mark:  document.getElementById('mark'),
+    readout: document.getElementById('readout'),
+    src:   document.getElementById('src'),
+    err:   document.getElementById('err')
+  };
+
+  var S = { h:null, target:null, geoHeading:null, lastGeoAt:0, watching:false };
+
+  /* SECTION: layout */
+  function applyLayout(){
+    document.body.className = (cfg.theme === 'dark') ? 'theme-dark solid-dark' : (cfg.theme === 'light' ? 'theme-light' : 'theme-dark');
+    var ok = ['bl','bc','br','tl','tc','tr'].indexOf(cfg.pos) > -1 ? cfg.pos : 'bl';
+    el.stage.className = 'stage pos-' + ok + (cfg.plate ? ' plate' : '');
+    el.stage.style.setProperty('--pad', cfg.y + 'vh');
+    document.documentElement.style.setProperty('--size', cfg.size + 'vmin');
+    document.documentElement.style.setProperty('--scale', String(Math.min(2.4, Math.max(.5, cfg.scale))));
+    el.mark.style.display = cfg.mode === 'dial' ? '' : 'none';
+  }
+
+  /* SECTION: build dial */
+  function polar(cx, cy, r, deg){
+    var a = (deg - 90) * Math.PI / 180;
+    return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
+  }
+  function buildDial(){
+    for (var d = 0; d < 360; d += 5){
+      var major = d % 45 === 0;
+      var a = polar(100, 100, 94, d);
+      var b = polar(100, 100, major ? 80 : 87, d);
+      var ln = document.createElementNS(NS, 'line');
+      ln.setAttribute('class', 'tick' + (major ? ' major' : ''));
+      ln.setAttribute('x1', a.x); ln.setAttribute('y1', a.y);
+      ln.setAttribute('x2', b.x); ln.setAttribute('y2', b.y);
+      el.ticks.appendChild(ln);
+    }
+    var names = [
+      [0,'北'],[45,'东北'],[90,'东'],[135,'东南'],[180,'南'],[225,'西南'],[270,'西'],[315,'西北']
+    ];
+    names.forEach(function(n){
+      var pos = polar(100, 100, 68, n[0]);
+      var t = document.createElementNS(NS, 'text');
+      t.setAttribute('class', 'card' + (n[0] % 90 === 0 ? '' : ' sub'));
+      t.setAttribute('x', pos.x);
+      t.setAttribute('y', pos.y);
+      t.textContent = n[1];
+      el.cards.appendChild(t);
+    });
+    if (!cfg.ring){ el.ticks.style.display = 'none'; el.cards.style.display = 'none'; }
+  }
+
+  /* SECTION: cone geometry */
+  function buildCone(){
+    var half = cfg.cone / 2;
+    var r = 92;
+    var a1 = polar(100, 100, r, -half);
+    var a2 = polar(100, 100, r, half);
+    var large = cfg.cone > 180 ? 1 : 0;
+    var d = 'M100 100 L' + a1.x.toFixed(2) + ' ' + a1.y.toFixed(2) +
+            ' A' + r + ' ' + r + ' 0 ' + large + ' 1 ' + a2.x.toFixed(2) + ' ' + a2.y.toFixed(2) + ' Z';
+    el.cone.setAttribute('d', d);
+    el.needle.setAttribute('x2', polar(100, 100, 90, 0).x);
+    el.needle.setAttribute('y2', polar(100, 100, 90, 0).y);
+  }
+
+  /* SECTION: render */
+  function dirName(h){
+    return ['北','东北','东','东南','南','西南','西','西北'][Math.round(((h % 360) + 360) % 360 / 45) % 8];
+  }
+  function paint(h, src){
+    var r = ((h % 360) + 360) % 360;
+    if (cfg.mode === 'dial'){
+      el.dialG.setAttribute('transform', 'rotate(' + (-r).toFixed(2) + ' 100 100)');
+      el.coneG.setAttribute('transform', 'rotate(0 100 100)');
+    } else {
+      el.dialG.setAttribute('transform', 'rotate(0 100 100)');
+      el.coneG.setAttribute('transform', 'rotate(' + r.toFixed(2) + ' 100 100)');
+    }
+    el.readout.textContent = '';
+    var n = document.createElement('span');
+    n.textContent = dirName(r);
+    el.readout.appendChild(n);
+    if (cfg.deg){
+      var d = document.createElement('span');
+      d.className = 'deg';
+      d.textContent = Math.round(r) + '°';
+      el.readout.appendChild(d);
+    }
+    el.src.textContent = src;
+  }
+
+  function showErr(msg){
+    if (!msg){ el.err.classList.remove('show'); el.err.textContent = ''; return; }
+    el.err.textContent = msg;
+    el.err.classList.add('show');
+  }
+
+  /* SECTION: smoothing */
+  function lerpAngle(a, b, t){
+    var d = ((b - a + 540) % 360) - 180;
+    return (a + d * t + 360) % 360;
+  }
+  function feed(h, src){
+    if (!isFinite(h)) return;
+    S.target = h;
+    if (S.h === null) S.h = h;
+    else S.h = lerpAngle(S.h, h, cfg.smooth);
+    paint(S.h, src);
+  }
+
+  /* SECTION: orientation */
+  function onOri(e){
+    if (!e) return;
+    var h = null, src = '';
+    if (typeof e.webkitCompassHeading === 'number' && isFinite(e.webkitCompassHeading)){
+      h = e.webkitCompassHeading;
+      src = '磁力计 · 真北';
+    } else if (typeof e.alpha === 'number' && isFinite(e.alpha)){
+      h = 360 - e.alpha;
+      src = '磁力计 · 磁北';
+    }
+    if (h === null){
+      if (S.geoHeading !== null && Date.now() - S.lastGeoAt < 8000){
+        feed(S.geoHeading, 'GPS 航向');
+      }
+      return;
+    }
+    if (src === '磁力计 · 磁北' && S.geoHeading !== null && Date.now() - S.lastGeoAt < 8000){
+      src = '磁力计 · 磁北（未校正真北）';
+    }
+    feed(h, src);
+  }
+
+  function attachOrientation(){
+    window.addEventListener('deviceorientationabsolute', onOri, true);
+    window.addEventListener('deviceorientation', onOri, true);
+  }
+
+  /* iOS 13+ 必须由用户手势触发授权 */
+  function askPermission(){
+    if (typeof DeviceOrientationEvent === 'undefined'){
+      showErr('这台设备的浏览器没有方向传感器接口');
+      return;
+    }
+    if (typeof DeviceOrientationEvent.requestPermission === 'function'){
+      DeviceOrientationEvent.requestPermission().then(function(state){
+        if (state === 'granted'){
+          showErr('');
+          attachOrientation();
+        } else {
+          showErr('罗盘权限被拒绝：iPhone 设置 → 隐私与安全性 → 定位服务 → 系统服务 → 基于位置的罗盘，以及 Moblin 的位置权限');
+        }
+      }).catch(function(){
+        showErr('罗盘授权请求失败，请在 Safari 中先授权一次');
+      });
+    } else {
+      attachOrientation();
+    }
+  }
+
+  /* SECTION: GPS heading fallback（静止时没有航向，属正常） */
+  function startGeo(){
+    if (!navigator.geolocation || S.watching) return;
+    S.watching = true;
+    navigator.geolocation.watchPosition(function(pos){
+      var hd = pos.coords.heading;
+      if (hd !== null && isFinite(hd)){
+        S.geoHeading = hd;
+        S.lastGeoAt = Date.now();
+      }
+    }, function(){}, { enableHighAccuracy:true, maximumAge:1000, timeout:20000 });
+  }
+
+  /* SECTION: demo */
+  function demo(){
+    var t0 = Date.now();
+    setInterval(function(){
+      var h = ((Date.now() - t0) / 100) % 360;
+      feed(h, '演示数据 · 非真实方位');
+    }, 60);
+    showErr('这是演示模式：扇形自动旋转，看效果用，真实使用时去掉 demo=1');
+  }
+
+  /* SECTION: boot */
+  applyLayout();
+  buildDial();
+  buildCone();
+
+  if (cfg.demo){
+    demo();
+  } else {
+    attachOrientation();
+    startGeo();
+    showErr('轻点屏幕任意位置，允许「运动与方向」权限');
+    el.stage.addEventListener('click', function(){
+      askPermission();
+      startGeo();
+    });
+    setTimeout(function(){
+      if (S.h === null && S.geoHeading === null){
+        showErr('还没收到方向数据。多数情况是权限没给：轻点屏幕授权；若 Moblin 内一直不弹权限框，先用 iPhone Safari 打开同一链接授权一次再回来。');
+      }
+    }, 6000);
+  }
+})();
+</script>
+</body>
+</html>
