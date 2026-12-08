@@ -198,7 +198,10 @@ body.st-yellow .addr{ text-shadow:0 0 .8vmin rgba(255,170,0,.35), var(--stroke);
     coords:   p('coords', '0') !== '0',
     sys:      p('sys', '0') !== '0',
     acc:      p('acc', '0') !== '0',
-    interval: iv('interval', 20, 5, 300)
+    interval: iv('interval', 20, 5, 300),
+    mask:     p('mask', 'demote'),
+    mask2:    p('mask2', '1') !== '0',
+    words:    p('words', '')
   };
 
   var el = {
@@ -268,6 +271,81 @@ body.st-yellow .addr{ text-shadow:0 0 .8vmin rgba(255,170,0,.35), var(--stroke);
     dLat = (dLat * 180) / ((AA * (1 - EE)) / (magic * sq) * Math.PI);
     dLng = (dLng * 180) / (AA / sq * Math.cos(rad) * Math.PI);
     return { lat: lat + dLat, lng: lng + dLng };
+  }
+
+  /* SECTION: 敏感地点词表（不含单字与裸数字，避免误伤门牌号） */
+  var SENS_WORDS = [
+    '人民政府','政务服务中心','行政中心','信访','党委','党工委','县委','市委','区委','镇党委',
+    '纪委','监委','监察委','人大','政协','法院','检察院','司法局','公安局','派出所','警务室',
+    '警务','交警','车管所','特警','巡特警','反恐','看守所','拘留所','监狱','戒毒所','收容所',
+    '部队','军区','军分区','警备区','战区','武警','解放军','陆军','海军','空军','火箭军',
+    '战略支援','人武部','武装部','军营','营区','军工厂','军械','弹药库','靶场','国防','军港',
+    '军医院','干休所','军事管理区','军事禁区',
+    '消防','消防救援','应急管理','应急指挥','指挥中心','检查站','边防','海警','缉私',
+    '变电站','开关站','发电厂','电厂','核电站','水厂','自来水厂','污水处理厂','燃气','天然气',
+    '油库','储油','输油','粮库','战略储备','战备','人防','防空','防空洞','雷达',
+    '卫星地面站','微波站','通信枢纽','数据中心','涉密','保密','军工','兵器','试验场'
+  ];
+  /* 平台风控类：烟酒、医药医美、金融借贷、博彩娱乐、成人用品 */
+  var SENS_BIZ = [
+    '烟草','香烟','卷烟','雪茄','电子烟','烟叶','烟酒','烟行','烟酒店','名烟名酒',
+    '酒业','酒厂','酒庄','酒楼','酒家','酒行','酒吧','酒馆','白酒','啤酒','红酒','洋酒','酒类',
+    '药业','制药','药厂','药房','药店','大药房','医药','诊所','门诊部','医疗器械','保健品','保健用品',
+    '整形','医美','美容','微整','纹身','成人用品','情趣用品',
+    '贷款','借贷','小额贷','典当','当铺','担保公司','催收','高利贷','投资理财',
+    '彩票','棋牌','麻将','博彩','游戏厅','电玩城','网吧','网咖','舞厅',
+    'KTV','夜总会','洗浴','足浴','足疗','按摩','桑拿','会所'
+  ];
+
+  var SENS_LIST = null;
+  function sensList(){
+    if (SENS_LIST) return SENS_LIST;
+    var extra = cfg.words ? cfg.words.split(/[,，\s]+/).filter(Boolean) : [];
+    var base = cfg.mask2 ? SENS_WORDS.concat(SENS_BIZ) : SENS_WORDS.slice();
+    SENS_LIST = base.concat(extra).sort(function(a, b){ return b.length - a.length; });
+    return SENS_LIST;
+  }
+  function sensHit(text){
+    if (!text) return '';
+    var list = sensList();
+    for (var i = 0; i < list.length; i++){
+      if (text.indexOf(list[i]) > -1) return list[i];
+    }
+    return '';
+  }
+  function maskWord(text, word){
+    if (!text || !word) return text;
+    return text.split(word).join('＊'.repeat(word.length));
+  }
+  /* 屏蔽处理：demote 降级到区县 / mask 打码 / hide 整条隐藏 / off 关闭 */
+  function applyMask(geo){
+    if (cfg.mask === 'off') return geo;
+    var hit = sensHit(geo.big) || sensHit(geo.spot);
+    geo.hit = hit || '';
+
+    if (hit){
+      if (cfg.mask === 'hide'){
+        geo.big = '位置已隐藏';
+        geo.hi = '';
+        geo.spot = '';
+      } else if (cfg.mask === 'mask'){
+        geo.big = maskWord(geo.big, hit);
+        geo.hi = '';
+        geo.spot = maskWord(geo.spot, hit);
+      } else {
+        geo.big = geo.admin ? geo.admin + ' 附近' : '位置已简化';
+        geo.hi = '';
+        geo.spot = '具体位置未公开';
+      }
+    }
+
+    /* 周边地名也可能反推出敏感点位，一并过滤 */
+    geo.names = (geo.names || []).filter(function(n){
+      return !sensHit(n);
+    });
+    if (hit && cfg.mask !== 'mask') geo.names = [];
+
+    return geo;
   }
 
   /* SECTION: utils */
@@ -393,7 +471,8 @@ body.st-yellow .addr{ text-shadow:0 0 .8vmin rgba(255,170,0,.35), var(--stroke);
         names = names.slice(0, cfg.near);
       }
 
-      return { big: big, hi: hi, spot: spot, names: names, src: '高德' };
+      var admin = [str(ac.province), str(ac.city), str(ac.district)].filter(Boolean).join('');
+      return applyMask({ big: big, hi: hi, spot: spot, names: names, admin: admin, src: '高德' });
     });
   }
 
@@ -413,7 +492,8 @@ body.st-yellow .addr{ text-shadow:0 0 .8vmin rgba(255,170,0,.35), var(--stroke);
         var big = (d.display_name || [a.state, a.city || a.county, a.district, a.road].filter(Boolean).join('')).replace(/\s*[,，]\s*$/, '');
         var spot = [a.town || a.township, a.village || a.hamlet || a.neighbourhood || a.suburb].filter(Boolean).join(' ');
         if (inBig(big, spot)) spot = '';
-        return { big: big || '此处无地址数据', hi: '', spot: spot, names: [], src: 'OSM' };
+        var admin = [a.state, a.city || a.county, a.district].filter(Boolean).join('');
+        return applyMask({ big: big || '此处无地址数据', hi: '', spot: spot, names: [], admin: admin, src: 'OSM' });
       });
   }
 
