@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="format-detection" content="telephone=no">
+<meta name="robots" content="noindex">
+<title>位置叠加</title>
+<style>
+/* SECTION: tokens */
+:root{
+  --scale:1;
+  --y:4.2vmin;
+  --fg:#fff;
+  --fg-2:rgba(255,255,255,.94);
+  --fg-3:rgba(255,255,255,.7);
+  --plate:rgba(0,0,0,.55);
+  --accent:#38e0a8;
+  --err:#ff7b7b;
+  --pad:4.2vmin;
+  --stroke:0 0 1px #000,0 1px 2px rgba(0,0,0,.95),1px 0 2px rgba(0,0,0,.9),-1px 0 2px rgba(0,0,0,.9),0 -1px 2px rgba(0,0,0,.9),0 2px 6px rgba(0,0,0,.85),0 0 12px rgba(0,0,0,.7);
+}
+body.theme-light{ --fg:#0d1117; --fg-2:rgba(13,17,23,.92); --fg-3:rgba(13,17,23,.7); --plate:rgba(255,255,255,.72); }
+
+*{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html,body{ width:100%; height:100%; margin:0; }
+body{
+  background:transparent;
+  color:var(--fg);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+  -webkit-font-smoothing:antialiased;
+  overflow:hidden;
+  user-select:none;
+  -webkit-user-select:none;
+}
+body.solid-dark{ background:#0b0f14; }
+body.solid-light{ background:#f4f6f9; }
+
+/* SECTION: presets */
+:root{ --hi:#ffd400; --dim:rgba(255,255,255,.82); }
+body.st-yellow{ --fg:#ffd400; --fg-2:#ffe45c; --fg-3:rgba(255,228,92,.86); --hi:#fff; --dim:rgba(255,212,0,.86); }
+body.st-neon{ --fg:#8ffcff; --fg-2:#c9fffb; --fg-3:rgba(143,252,255,.8); --hi:#ff6fd8; --dim:rgba(143,252,255,.82); }
+body.st-bare{ --hi:#fff; --dim:rgba(255,255,255,.74); }
+body.st-card{ --hi:#ffd400; --dim:rgba(255,255,255,.78); }
+body.st-outdoor{ --hi:#ffd400; --dim:rgba(255,255,255,.82); }
+.seg-dim{ color:var(--dim); }
+.seg-hi{ color:var(--hi); }
+body.st-card .block{ border-left:1.1vmin solid var(--hi); padding-left:2.8vmin; }
+body.st-card.plateless .block{ border-left:1.1vmin solid var(--hi); padding-left:2.8vmin; }
+body.st-neon .addr{ text-shadow:0 0 .7vmin rgba(143,252,255,.95), 0 0 2.2vmin rgba(143,252,255,.55), var(--stroke); }
+body.st-yellow .addr{ text-shadow:0 0 .8vmin rgba(255,170,0,.35), var(--stroke); }
+
+/* SECTION: stage */
+.stage{
+  position:fixed;
+  inset:0;
+  display:flex;
+  padding-left:calc(var(--pad) + env(safe-area-inset-left));
+  padding-right:calc(var(--pad) + env(safe-area-inset-right));
+  align-items:flex-end;
+  justify-content:flex-start;
+}
+.stage.pos-tl,.stage.pos-tc,.stage.pos-tr{
+  padding-top:calc(var(--y) + env(safe-area-inset-top));
+  padding-bottom:calc(var(--pad) + env(safe-area-inset-bottom));
+  align-items:flex-start;
+}
+.stage.pos-bl,.stage.pos-bc,.stage.pos-br{
+  padding-top:calc(var(--pad) + env(safe-area-inset-top));
+  padding-bottom:calc(var(--y) + env(safe-area-inset-bottom));
+  align-items:flex-end;
+}
+.stage.pos-bl,.stage.pos-tl{ justify-content:flex-start; text-align:left; }
+.stage.pos-bc,.stage.pos-tc{ justify-content:center; text-align:center; }
+.stage.pos-br,.stage.pos-tr{ justify-content:flex-end; text-align:right; }
+
+/* SECTION: block */
+.block{ max-width:100%; min-width:0; display:flex; flex-direction:column; gap:1.1vmin; }
+.stage.plate .block{
+  padding:2.4vmin 3.2vmin;
+  border-radius:1.8vmin;
+  background:var(--plate);
+  backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px);
+}
+.stage.plate .addr,.stage.plate .spot,.stage.plate .near,.stage.plate .coord{ text-shadow:none; }
+
+.addr{
+  font-size:calc(clamp(19px, 6.2vmin, 58px) * var(--scale));
+  line-height:1.22;
+  font-weight:800;
+  color:var(--fg);
+  text-shadow:var(--stroke);
+  word-break:break-word;
+  overflow-wrap:anywhere;
+  transition:font-size .18s ease;
+}
+/* 变化行：具体落点 */
+.spot{
+  font-size:calc(clamp(13px, 3.5vmin, 30px) * var(--scale));
+  line-height:1.35;
+  font-weight:700;
+  color:var(--fg-2);
+  text-shadow:var(--stroke);
+  word-break:break-word;
+  overflow-wrap:anywhere;
+}
+.near{
+  font-size:calc(clamp(11px, 2.8vmin, 22px) * var(--scale));
+  line-height:1.5;
+  font-weight:600;
+  color:var(--fg-3);
+  text-shadow:var(--stroke);
+  word-break:break-word;
+  overflow-wrap:anywhere;
+}
+.coord{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:calc(clamp(10px, 2.2vmin, 18px) * var(--scale));
+  line-height:1.45;
+  color:var(--fg-3);
+  text-shadow:var(--stroke);
+  font-variant-numeric:tabular-nums;
+  word-break:break-word;
+}
+
+/* SECTION: status */
+.err{
+  position:absolute;
+  left:50%;
+  bottom:calc(1.6vmin + env(safe-area-inset-bottom));
+  transform:translateX(-50%);
+  max-width:92%;
+  font-size:calc(clamp(11px, 2.6vmin, 17px) * var(--scale));
+  color:var(--err);
+  line-height:1.5;
+  text-align:center;
+  text-shadow:var(--stroke);
+  display:none;
+}
+.err.show{ display:block; }
+
+/* SECTION: boot pulse */
+.boot{
+  position:absolute;
+  left:50%; top:50%;
+  transform:translate(-50%,-50%);
+  width:10px; height:10px;
+  border-radius:50%;
+  background:var(--accent);
+  opacity:.85;
+  animation:bootPulse 1.6s ease-in-out infinite;
+}
+.boot.hide{ display:none; }
+@keyframes bootPulse{
+  0%,100%{ opacity:.25; transform:translate(-50%,-50%) scale(.85); }
+  50%{ opacity:.9; transform:translate(-50%,-50%) scale(1.15); }
+}
+</style>
+</head>
+<body>
+
+<!-- SECTION: stage -->
+<div class="stage pos-bl" id="stage">
+  <div class="block" id="block">
+    <div class="addr" id="addr">定位中…</div>
+    <div class="spot" id="spot"></div>
+    <div class="near" id="near"></div>
+    <div class="coord" id="coord"></div>
+  </div>
+  <div class="err" id="err"></div>
+  <div class="boot" id="boot"></div>
+</div>
+
+<script>
+/* SECTION: config */
+(function(){
+  'use strict';
+
+  var P = new URLSearchParams(location.search);
+  function p(n, d){ var v = P.get(n); return (v === null || v === '') ? d : v; }
+  function iv(n, d, lo, hi){ var x = parseInt(p(n, d), 10); return Math.min(hi, Math.max(lo, isFinite(x) ? x : d)); }
+
+  var cfg = {
+    key:      p('key', ''),
+    scale:    parseFloat(p('scale', '1')) || 1,
+    theme:    p('theme', 'transparent'),
+    style:    p('style', 'outdoor'),
+    hl:       p('hl', '1') !== '0',
+    plate:    p('bg', (p('style', 'outdoor') === 'bare' || p('style', 'outdoor') === 'neon') ? '0' : '1') === '1',
+    chroma:   p('chroma', ''),
+    pos:      p('pos', 'bl'),
+    y:        p('y', ''),
+    spot:     p('spot', '1') !== '0',
+    near:     iv('near', '0', 0, 6),
+    radius:   iv('radius', 500, 50, 3000),
+    coords:   p('coords', '0') !== '0',
+    sys:      p('sys', '0') !== '0',
+    acc:      p('acc', '0') !== '0',
+    interval: iv('interval', 20, 5, 300),
+    mask:     p('mask', 'demote'),
+    mask2:    p('mask2', '1') !== '0',
+    words:    p('words', '')
+  };
+
+  var el = {
+    stage: document.getElementById('stage'),
+    addr:  document.getElementById('addr'),
+    spot:  document.getElementById('spot'),
+    near:  document.getElementById('near'),
+    coord: document.getElementById('coord'),
+    err:   document.getElementById('err'),
+    boot:  document.getElementById('boot')
+  };
+
+  var S = { timer:null, wgs:null, gcj:null, geoAt:0, geoKey:null, pending:false, gotFirst:false, hasAddr:false };
+
+  /* SECTION: layout */
+  function applyLayout(){
+    var t = cfg.theme;
+    var cls = 'theme-' + (t === 'light' ? 'light' : 'dark');
+    if (t === 'dark') cls += ' solid-dark';
+    if (t === 'light') cls += ' solid-light';
+
+    /* 底色：默认完全透明；theme=dark/light 才铺纯色；chroma 给抠像用 */
+    if (cfg.chroma === 'green') document.body.style.background = '#00b140';
+    else if (cfg.chroma === 'blue') document.body.style.background = '#0000ff';
+    else if (t === 'dark' || t === 'light') document.body.style.background = '';
+    else document.body.style.background = 'transparent';
+
+    var st = ['outdoor','yellow','card','neon','bare'].indexOf(cfg.style) > -1 ? cfg.style : 'outdoor';
+    document.body.className = cls + ' st-' + st;
+
+    var ok = ['bl','bc','br','tl','tc','tr'].indexOf(cfg.pos) > -1 ? cfg.pos : 'bl';
+    el.stage.className = 'stage pos-' + ok + (cfg.plate ? ' plate' : '');
+    document.documentElement.style.setProperty('--scale', String(Math.min(2.4, Math.max(.6, cfg.scale))));
+    if (cfg.y !== ''){
+      var v = parseFloat(cfg.y);
+      if (isFinite(v)) document.documentElement.style.setProperty('--y', Math.min(60, Math.max(0, v)) + 'vh');
+    }
+    el.coord.style.display = (cfg.coords || cfg.sys || cfg.acc) ? '' : 'none';
+    el.near.style.display = cfg.near ? '' : 'none';
+  }
+
+  /* SECTION: coord transform (WGS84 -> GCJ02) */
+  var AA = 6378245.0, EE = 0.00669342162296594323;
+  function outOfChina(lat, lng){ return !(lng > 73.66 && lng < 135.05 && lat > 3.86 && lat < 53.55); }
+  function tfLat(x, y){
+    var r = -100 + 2*x + 3*y + 0.2*y*y + 0.1*x*y + 0.2*Math.sqrt(Math.abs(x));
+    r += (20*Math.sin(6*x*Math.PI) + 20*Math.sin(2*x*Math.PI)) * 2/3;
+    r += (20*Math.sin(y*Math.PI) + 40*Math.sin(y/3*Math.PI)) * 2/3;
+    r += (160*Math.sin(y/12*Math.PI) + 320*Math.sin(y*Math.PI/30)) * 2/3;
+    return r;
+  }
+  function tfLng(x, y){
+    var r = 300 + x + 2*y + 0.1*x*x + 0.1*x*y + 0.1*Math.sqrt(Math.abs(x));
+    r += (20*Math.sin(6*x*Math.PI) + 20*Math.sin(2*x*Math.PI)) * 2/3;
+    r += (20*Math.sin(x*Math.PI) + 40*Math.sin(x/3*Math.PI)) * 2/3;
+    r += (150*Math.sin(x/12*Math.PI) + 300*Math.sin(x/30*Math.PI)) * 2/3;
+    return r;
+  }
+  function wgs2gcj(lat, lng){
+    if (outOfChina(lat, lng)) return { lat: lat, lng: lng };
+    var dLat = tfLat(lng - 105, lat - 35);
+    var dLng = tfLng(lng - 105, lat - 35);
+    var rad = lat / 180 * Math.PI;
+    var magic = Math.sin(rad);
+    magic = 1 - EE * magic * magic;
+    var sq = Math.sqrt(magic);
+    dLat = (dLat * 180) / ((AA * (1 - EE)) / (magic * sq) * Math.PI);
+    dLng = (dLng * 180) / (AA / sq * Math.cos(rad) * Math.PI);
+    return { lat: lat + dLat, lng: lng + dLng };
+  }
+
+  /* SECTION: 敏感地点词表（不含单字与裸数字，避免误伤门牌号） */
+  var SENS_WORDS = [
+    '人民政府','政务服务中心','行政中心','信访','党委','党工委','县委','市委','区委','镇党委',
+    '纪委','监委','监察委','人大','政协','法院','检察院','司法局','公安局','派出所','警务室',
+    '警务','交警','车管所','特警','巡特警','反恐','看守所','拘留所','监狱','戒毒所','收容所',
+    '部队','军区','军分区','警备区','战区','武警','解放军','陆军','海军','空军','火箭军',
+    '战略支援','人武部','武装部','军营','营区','军工厂','军械','弹药库','靶场','国防','军港',
+    '军医院','干休所','军事管理区','军事禁区',
+    '消防','消防救援','应急管理','应急指挥','指挥中心','检查站','边防','海警','缉私',
+    '变电站','开关站','发电厂','电厂','核电站','水厂','自来水厂','污水处理厂','燃气','天然气',
+    '油库','储油','输油','粮库','战略储备','战备','人防','防空','防空洞','雷达',
+    '卫星地面站','微波站','通信枢纽','数据中心','涉密','保密','军工','兵器','试验场'
+  ];
+  /* 平台风控类：烟酒、医药医美、金融借贷、博彩娱乐、成人用品 */
+  var SENS_BIZ = [
+    '烟草','香烟','卷烟','雪茄','电子烟','烟叶','烟酒','烟行','烟酒店','名烟名酒',
+    '酒业','酒厂','酒庄','酒楼','酒家','酒行','酒吧','酒馆','白酒','啤酒','红酒','洋酒','酒类',
+    '药业','制药','药厂','药房','药店','大药房','医药','诊所','门诊部','医疗器械','保健品','保健用品',
+    '整形','医美','美容','微整','纹身','成人用品','情趣用品',
+    '贷款','借贷','小额贷','典当','当铺','担保公司','催收','高利贷','投资理财',
+    '彩票','棋牌','麻将','博彩','游戏厅','电玩城','网吧','网咖','舞厅',
+    'KTV','夜总会','洗浴','足浴','足疗','按摩','桑拿','会所'
+  ];
+
+  var SENS_LIST = null;
+  function sensList(){
+    if (SENS_LIST) return SENS_LIST;
+    var extra = cfg.words ? cfg.words.split(/[,，\s]+/).filter(Boolean) : [];
+    var base = cfg.mask2 ? SENS_WORDS.concat(SENS_BIZ) : SENS_WORDS.slice();
+    SENS_LIST = base.concat(extra).sort(function(a, b){ return b.length - a.length; });
+    return SENS_LIST;
+  }
+  function sensHit(text){
+    if (!text) return '';
+    var list = sensList();
+    for (var i = 0; i < list.length; i++){
+      if (text.indexOf(list[i]) > -1) return list[i];
+    }
+    return '';
+  }
+  function maskWord(text, word){
+    if (!text || !word) return text;
+    return text.split(word).join('＊'.repeat(word.length));
+  }
+  /* 屏蔽处理：demote 降级到区县 / mask 打码 / hide 整条隐藏 / off 关闭 */
+  function applyMask(geo){
+    if (cfg.mask === 'off') return geo;
+    var hit = sensHit(geo.big) || sensHit(geo.spot);
+    geo.hit = hit || '';
+
+    if (hit){
+      if (cfg.mask === 'hide'){
+        geo.big = '位置已隐藏';
+        geo.hi = '';
+        geo.spot = '';
+      } else if (cfg.mask === 'mask'){
+        geo.big = maskWord(geo.big, hit);
+        geo.hi = '';
+        geo.spot = maskWord(geo.spot, hit);
+      } else {
+        geo.big = geo.admin ? geo.admin + ' 附近' : '位置已简化';
+        geo.hi = '';
+        geo.spot = '具体位置未公开';
+      }
+    }
+
+    /* 周边地名也可能反推出敏感点位，一并过滤 */
+    geo.names = (geo.names || []).filter(function(n){
+      return !sensHit(n);
+    });
+    if (hit && cfg.mask !== 'mask') geo.names = [];
+
+    return geo;
+  }
+
+  /* SECTION: utils */
+  function fmt(v){ return Number(v).toFixed(6); }
+  function str(v){ return (v && typeof v !== 'object') ? String(v) : ''; }
+  function num(v){ var x = parseFloat(v); return isFinite(x) ? x : NaN; }
+  function distM(a, b){
+    var R = 6371000, r = Math.PI / 180;
+    var dLa = (b.lat - a.lat) * r, dLo = (b.lng - a.lng) * r;
+    var h = Math.sin(dLa/2) * Math.sin(dLa/2) +
+            Math.cos(a.lat*r) * Math.cos(b.lat*r) * Math.sin(dLo/2) * Math.sin(dLo/2);
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function dirOf(from, to){
+    var r = Math.PI / 180;
+    var y = Math.sin((to.lng - from.lng) * r) * Math.cos(to.lat * r);
+    var x = Math.cos(from.lat * r) * Math.sin(to.lat * r) -
+            Math.sin(from.lat * r) * Math.cos(to.lat * r) * Math.cos((to.lng - from.lng) * r);
+    var b = (Math.atan2(y, x) / r + 360) % 360;
+    return ['北','东北','东','东南','南','西南','西','西北'][Math.round(b / 45) % 8];
+  }
+  function distText(m){ return m < 1000 ? Math.round(m) + '米' : (m / 1000).toFixed(1) + '公里'; }
+  function parseLoc(item){
+    var s = str(item.location);
+    var a = s.split(',');
+    if (a.length === 2){
+      var lng = num(a[0]), lat = num(a[1]);
+      if (isFinite(lat) && isFinite(lng)) return { lat: lat, lng: lng };
+    }
+    var la = num(item.latitude), lo = num(item.longitude);
+    return (isFinite(la) && isFinite(lo)) ? { lat: la, lng: lo } : null;
+  }
+  function nearest(list, origin){
+    var best = null, bd = 1e12;
+    (list || []).forEach(function(it){
+      if (!it || !str(it.name)) return;
+      var d = num(it.distance);
+      var loc = parseLoc(it);
+      if (!isFinite(d)) d = loc ? distM(origin, loc) : NaN;
+      if (!isFinite(d)) return;
+      if (d < bd){ bd = d; best = { name: str(it.name), d: d, loc: loc }; }
+    });
+    return best;
+  }
+  /* 去重：候选名已经出现在大字里就不再重复显示 */
+  function inBig(big, name){ return !!name && big.indexOf(name.replace(/[()（）]/g, '')) > -1; }
+
+  /* SECTION: jsonp */
+  function jsonp(url, ms){
+    return new Promise(function(resolve, reject){
+      var name = '__jp' + Math.random().toString(36).slice(2);
+      var s = document.createElement('script'), done = false;
+      var t = setTimeout(function(){ if (done) return; done = true; clean(); reject(new Error('timeout')); }, ms || 9000);
+      function clean(){
+        clearTimeout(t);
+        try{ delete window[name]; }catch(e){ window[name] = undefined; }
+        if (s.parentNode) s.parentNode.removeChild(s);
+      }
+      window[name] = function(d){ if (done) return; done = true; clean(); resolve(d); };
+      s.onerror = function(){ if (done) return; done = true; clean(); reject(new Error('net')); };
+      s.src = url + (url.indexOf('?') > -1 ? '&' : '?') + 'callback=' + name;
+      document.head.appendChild(s);
+    });
+  }
+
+  /* SECTION: reverse - amap */
+  function viaAmap(gcj){
+    var url = 'https://restapi.amap.com/v3/geocode/regeo?key=' + encodeURIComponent(cfg.key) +
+      '&location=' + encodeURIComponent(fmt(gcj.lng) + ',' + fmt(gcj.lat)) +
+      '&extensions=all&radius=1200&roadlevel=0&batch=false';
+    return jsonp(url).then(function(d){
+      if (!d || String(d.status) !== '1' || !d.regeocode) throw new Error((d && d.info) || 'amap');
+      var rc = d.regeocode, ac = rc.addressComponent || {};
+      var big = str(rc.formatted_address) ||
+        [str(ac.province), str(ac.city), str(ac.district), str(ac.township)].filter(Boolean).join('');
+      big = big.replace(/\s*[,，]\s*$/, '');
+
+      var cut = 0;
+      [str(ac.province), str(ac.city), str(ac.district), str(ac.township)].forEach(function(x){
+        if (x && big.indexOf(x, cut) === cut) cut += x.length;
+      });
+      var hi = (cut > 0 && cut < big.length) ? big.slice(cut) : '';
+
+      /* 落点判定：由内到外，优先级 building > neighborhood > 距离极近的 POI > 最近 POI > 路口 */
+      var spot = '';
+      var bld = str(ac.building && ac.building.name);
+      var nbh = str(ac.neighborhood && ac.neighborhood.name);
+      var tp  = str(ac.township);
+      var vp  = villageOf(big);
+
+      var poiNear = nearest(rc.pois, gcj);
+      var aoi = nearest(rc.aois, gcj);
+
+      if (bld && !inBig(big, bld)) {
+        spot = '在' + bld + '内';
+      } else if (aoi && aoi.d <= 30 && !inBig(big, aoi.name)) {
+        spot = '在' + aoi.name + '内';
+      } else if (nbh && !inBig(big, nbh) && nbh !== tp) {
+        spot = nbh;
+      } else if (vp && !inBig(big, vp) && vp !== tp) {
+        spot = vp;
+      } else if (poiNear && poiNear.d <= 25 && !inBig(big, poiNear.name)) {
+        spot = '在' + poiNear.name + '附近';
+      } else if (poiNear && !inBig(big, poiNear.name)) {
+        spot = poiNear.name + ' ' + (poiNear.loc ? dirOf(gcj, poiNear.loc) : '') + ' ' + distText(poiNear.d);
+      } else {
+        var ri = nearest(rc.roadinters, gcj);
+        var sn = ac.streetNumber || {};
+        var road = str(sn.street);
+        if (ri && !inBig(big, ri.name)) spot = ri.name + ' ' + (ri.loc ? dirOf(gcj, ri.loc) : '') + ' ' + distText(ri.d);
+        else if (road && !inBig(big, road)) {
+          var rd = num(sn.distance), rdir = str(sn.direction);
+          spot = road + (isFinite(rd) ? ' 距' + Math.round(rd) + '米' : '') + (rdir ? ' ' + rdir + '侧' : '');
+        }
+      }
+
+      var names = [];
+      if (cfg.near){
+        (rc.pois || []).slice(0, 12).forEach(function(x){
+          var nm = str(x.name);
+          if (nm && !inBig(big, nm) && names.indexOf(nm) < 0) names.push(nm);
+        });
+        names = names.slice(0, cfg.near);
+      }
+
+      var admin = [str(ac.province), str(ac.city), str(ac.district)].filter(Boolean).join('');
+      return applyMask({ big: big, hi: hi, spot: spot, names: names, admin: admin, src: '高德' });
+    });
+  }
+
+  function villageOf(text){
+    var m = String(text || '').match(/([\u4e00-\u9fa5]{1,12}(?:村|社区|居委会|大队))/);
+    return m ? m[1] : '';
+  }
+
+  /* SECTION: reverse - osm（无 Key 兜底） */
+  function viaOsm(wgs){
+    var url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + fmt(wgs.lat) +
+      '&lon=' + fmt(wgs.lng) + '&zoom=19&addressdetails=1&accept-language=zh-CN';
+    return fetch(url, { headers: { 'Accept': 'application/json' } })
+      .then(function(r){ if (!r.ok) throw new Error('osm'); return r.json(); })
+      .then(function(d){
+        var a = d.address || {};
+        var big = (d.display_name || [a.state, a.city || a.county, a.district, a.road].filter(Boolean).join('')).replace(/\s*[,，]\s*$/, '');
+        var spot = [a.town || a.township, a.village || a.hamlet || a.neighbourhood || a.suburb].filter(Boolean).join(' ');
+        if (inBig(big, spot)) spot = '';
+        var admin = [a.state, a.city || a.county, a.district].filter(Boolean).join('');
+        return applyMask({ big: big || '此处无地址数据', hi: '', spot: spot, names: [], admin: admin, src: 'OSM' });
+      });
+  }
+
+  /* SECTION: render */
+  function paintCoord(fix){
+    var parts = [];
+    if (cfg.coords) parts.push(fmt(fix.lat) + ', ' + fmt(fix.lng));
+    if (cfg.sys && fix.gcj) parts.push('高德 ' + fmt(fix.gcj.lat) + ', ' + fmt(fix.gcj.lng));
+    if (cfg.acc && isFinite(fix.acc)) parts.push('±' + Math.round(fix.acc) + 'm');
+    el.coord.textContent = parts.join('  |  ');
+  }
+
+  /* 大字：行政区划淡一档，最具体的村/路/号用强调色 */
+  function paintBig(geo){
+    var big = geo.big || '此处无地址数据';
+    var i = cfg.hl && geo.hi ? big.indexOf(geo.hi) : -1;
+    el.addr.textContent = '';
+    if (i > 0){
+      var d = document.createElement('span');
+      d.className = 'seg-dim';
+      d.textContent = big.slice(0, i);
+      var h = document.createElement('span');
+      h.className = 'seg-hi';
+      h.textContent = big.slice(i);
+      el.addr.appendChild(d);
+      el.addr.appendChild(h);
+    } else {
+      el.addr.textContent = big;
+    }
+  }
+
+  function render(geo){
+    paintBig(geo);
+    el.spot.textContent = cfg.spot ? (geo.spot || '') : '';
+    el.spot.style.display = (cfg.spot && geo.spot) ? '' : 'none';
+    if (cfg.near){
+      el.near.textContent = geo.names && geo.names.length ? ('周边 ' + geo.names.join('、')) : '';
+      el.near.style.display = '';
+    } else {
+      el.near.textContent = '';
+      el.near.style.display = 'none';
+    }
+    S.hasAddr = true;
+    fitAddr();
+  }
+
+  var fitTimer = null;
+  function fitAddr(){
+    if (fitTimer) clearTimeout(fitTimer);
+    fitTimer = setTimeout(function(){
+      el.addr.style.fontSize = '';
+      var base = parseFloat(getComputedStyle(el.addr).fontSize);
+      var maxH = base * 1.22 * 3.2;
+      var size = base, guard = 0;
+      while (el.addr.scrollHeight > maxH && size > base * 0.55 && guard < 14){
+        size *= 0.94; el.addr.style.fontSize = size + 'px'; guard++;
+      }
+    }, 40);
+  }
+
+  function showErr(msg){
+    if (!msg){ el.err.classList.remove('show'); el.err.textContent = ''; return; }
+    el.err.textContent = msg;
+    el.err.classList.add('show');
+  }
+
+  /* SECTION: geocode flow */
+  function resolve(){
+    if (!S.wgs || S.pending) return;
+    S.pending = true;
+    var chain = cfg.key
+      ? viaAmap(S.gcj).catch(function(){ return viaOsm(S.wgs); })
+      : viaOsm(S.wgs);
+    chain.then(function(geo){
+      S.geoAt = Date.now();
+      render(geo);
+      if (cfg.key && cfg.key.length !== 32){
+        showErr('Key 只有 ' + cfg.key.length + ' 位，高德 Key 应为 32 位，请检查是否复制完整');
+      } else if (!cfg.key){
+        showErr('未填高德 Key，当前为 OpenStreetMap 兜底，地址较粗');
+      } else if (geo.src === 'OSM'){
+        showErr('高德解析失败，本条为 OpenStreetMap 兜底');
+      } else {
+        showErr('');
+      }
+    }).catch(function(){
+      if (!S.hasAddr) el.addr.textContent = '已定位（地址解析失败）';
+    }).then(function(){ S.pending = false; });
+  }
+
+  /* SECTION: position */
+  function onPos(pos){
+    var c = pos.coords;
+    var wgs = { lat: c.latitude, lng: c.longitude };
+    var fix = { lat: c.latitude, lng: c.longitude, acc: c.accuracy, gcj: wgs2gcj(c.latitude, c.longitude) };
+    S.wgs = wgs; S.gcj = fix.gcj;
+
+    if (!S.gotFirst){ S.gotFirst = true; el.boot.classList.add('hide'); }
+    paintCoord(fix);
+
+    var moved = S.geoKey ? distM(S.geoKey, wgs) : 1e9;
+    var cold = (Date.now() - S.geoAt) > Math.max(60000, cfg.interval * 3000);
+    if (!S.hasAddr || moved > 20 || cold){
+      S.geoKey = wgs;
+      resolve();
+    }
+    if (isFinite(fix.acc) && fix.acc > 150) showErr('定位精度 ' + Math.round(fix.acc) + ' 米，位置可能有偏差');
+  }
+
+  function onErr(e){
+    el.boot.classList.add('hide');
+    if (e && e.code === 1){
+      el.addr.textContent = '未获得定位权限';
+      showErr('轻点屏幕任意位置授权，或在系统设置允许本页面访问位置');
+    } else {
+      showErr(e && e.code === 3 ? '定位超时，稍后自动重试' : '暂时无法获取位置，稍后自动重试');
+    }
+  }
+
+  /* SECTION: poll */
+  function poll(){
+    if (!navigator.geolocation){
+      el.addr.textContent = '此环境不支持定位';
+      showErr('请用 https 链接在 Safari 或 Moblin 中打开');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(onPos, onErr, {
+      enableHighAccuracy: true,
+      maximumAge: Math.round(cfg.interval * 1000 * 0.85),
+      timeout: 30000
+    });
+  }
+  function start(){
+    if (S.timer) clearInterval(S.timer);
+    poll();
+    S.timer = setInterval(poll, cfg.interval * 1000);
+  }
+
+  /* SECTION: wake lock */
+  function keepAwake(){
+    if ('wakeLock' in navigator) navigator.wakeLock.request('screen').catch(function(){});
+  }
+  document.addEventListener('visibilitychange', function(){
+    if (document.visibilityState === 'visible'){ keepAwake(); poll(); }
+  });
+
+  /* SECTION: boot */
+  applyLayout();
+  if (cfg.key && cfg.key.length !== 32) showErr('Key 只有 ' + cfg.key.length + ' 位，高德 Key 应为 32 位，请检查是否复制完整');
+  el.stage.addEventListener('click', function(){ poll(); keepAwake(); });
+  start();
+  keepAwake();
+  setTimeout(function(){ if (!S.gotFirst) showErr('轻点屏幕任意位置以允许定位'); }, 8000);
+  setInterval(function(){ if (S.wgs && Date.now() - S.geoAt > 120000) resolve(); }, 60000);
+})();
+</script>
+</body>
+</html>
